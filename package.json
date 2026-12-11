@@ -1,6 +1,6 @@
 {
   "name": "valorant-daily-drop",
-  "version": "1.5.4",
+  "version": "1.5.5",
   "private": true,
   "type": "module",
   "main": "scripts/desktop.mjs",
