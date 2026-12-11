@@ -25,7 +25,7 @@ export async function accountHash(subject){
 }
 const unresolved=record=>record&&['unknown','pending'].includes(record.state);
 function result(record){
- const messages={idle:'未確認の購入はありません。',quote:'購入確認待ちです。',unknown:'購入結果が未確認です。再送信せず「購入結果を確認」を押してください。',pending:'購入を処理中です。「購入結果を確認」を押してください。',complete:'商品の所持を確認しました。',failed:'購入は完了していません。商品と価格を改めて確認してください。'};
+ const messages={idle:'未確認の購入はありません。',quote:'購入確認待ちです。',unknown:'購入結果が未確認です。再送信せず「購入結果を確認」を押してください。',pending:'購入を処理中です。「購入結果を確認」を押してください。',complete:'商品の所持を確認しました。',failed:'Riot側で注文が成立しませんでした。VALORANTのゲーム内ストアで商品と残高を確認してください。'};
  return {state:record?.state||'idle',message:messages[record?.state||'idle']};
 }
 export function createWebCommerce({db,owner,account,client,now=Date.now}){
@@ -62,12 +62,13 @@ export function createWebCommerce({db,owner,account,client,now=Date.now}){
    if(!unresolved(record))return result(record);
    try{
      let state=record.state;
-     if(record.order_id){
+     // Verify ownership even when order status is inconsistent or unavailable.
+     if(await owned(record.item,record.item_type))state='complete';
+     else if(record.order_id){
        const order=await client.json('購入結果確認',`${client.ctx.base}/store/v1/order/${record.order_id}`,{headers:client.ctx.headers});
        if(order?.OrderID!==record.order_id||!['ACCEPTED','COMPLETE','FAILED'].includes(order.Status))throw Error();
        if(order.Status==='FAILED')state='failed';
-       else if(order.Status==='COMPLETE'&&await owned(record.item,record.item_type))state='complete';
-     }else if(await owned(record.item,record.item_type))state='complete';
+     }
      if(state!==record.state)await run("UPDATE web_orders SET state=? WHERE id=? AND owner=? AND account=? AND state IN ('unknown','pending')",state,record.id,owner,account);
    }catch{/* Unknown remains durable, never authorizing a resend. */}
    return result(await first('SELECT * FROM web_orders WHERE id=? AND owner=? AND account=?',record.id,owner,account));
@@ -97,7 +98,7 @@ export function createWebCommerce({db,owner,account,client,now=Date.now}){
        // Exactly one POST. A crash or any ambiguous response leaves a durable block.
        const order=await client.json('購入送信',`${client.ctx.base}/store/v1/order/`,{method:'POST',headers:client.ctx.headers,body:JSON.stringify({XID:id,OfferID:record.offer})});
        if(!uuid.test(order?.OrderID)||!['ACCEPTED','COMPLETE','FAILED'].includes(order.Status))throw Error();
-       await run("UPDATE web_orders SET order_id=?,state=? WHERE id=? AND state='unknown'",order.OrderID,order.Status==='FAILED'?'failed':'pending',id);
+       await run("UPDATE web_orders SET order_id=?,state=? WHERE id=? AND state='unknown'",order.OrderID,'pending',id);
      }catch{}
      return reconcile(await first('SELECT * FROM web_orders WHERE id=? AND owner=? AND account=?',id,owner,account));
    },

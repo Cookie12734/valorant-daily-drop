@@ -24,9 +24,9 @@ function setup({type=Object.keys(accessoryTypes)[3],quantity=1,legacyQuote=false
  const store=()=>({SkinsPanelLayout:{SingleItemOffersRemainingDurationInSeconds:state.seconds,SingleItemOffers:[offer],SingleItemStoreOffers:[{OfferID:offer,IsDirectPurchase:true,Rewards:[{ItemID:item,ItemTypeID:SKIN,Quantity:1}],Cost:{[VP]:state.price}}]},AccessoryStore:{AccessoryStoreRemainingDurationInSeconds:state.accessorySeconds,AccessoryStoreOffers:state.accessoryOffers}});
  const client={session:{subject,shard:'ap',accessToken:'secret',entitlement:'secret'},ctx:{base:'https://pd.ap.a.pvp.net',headers:{Authorization:'Bearer secret'}},getStore:async()=>store(),json:async(stage,url,options)=>{
    if(url.includes('/wallet/'))return{Balances:{[VP]:state.balance,[RP]:0,[KC]:state.kcBalance}};
-   if(url.includes('/entitlements/')){state.entitlementTypes.push(url.split('/').at(-1));return{Entitlements:state.owns?[{ItemID:item}]:[]};}
-   if(url.endsWith('/order/')){state.posts++;state.orders.push(JSON.parse(options.body));assert.equal(sqlite.prepare("SELECT state FROM web_orders WHERE state='unknown'").get().state,'unknown');if(state.fail)throw Error('secret');state.owns=true;return{OrderID:order,Status:'COMPLETE'};}
-   if(url.endsWith('/order/'+order))return{OrderID:order,Status:'COMPLETE'};
+   if(url.includes('/entitlements/')){if(state.ownershipUnavailable)throw Error('unavailable');state.entitlementTypes.push(url.split('/').at(-1));return{Entitlements:state.owns?[{ItemID:item}]:[]};}
+   if(url.endsWith('/order/')){state.posts++;state.orders.push(JSON.parse(options.body));assert.equal(sqlite.prepare("SELECT state FROM web_orders WHERE state='unknown'").get().state,'unknown');if(state.fail)throw Error('secret');if(state.afterPost)state.afterPost();else state.owns=true;return{OrderID:order,Status:state.orderStatus??'COMPLETE'};}
+   if(url.endsWith('/order/'+order)){if(state.orderUnavailable)throw Error('unavailable');return{OrderID:order,Status:state.orderStatus??'COMPLETE'};}
    throw Error('Unexpected URL '+url);
  }};
  const create=(owner='owner',account='account')=>createWebCommerce({db,owner,account,client,now:()=>state.clock});
@@ -37,6 +37,26 @@ test('web purchase persists claim before one POST; confirms ownership; replay ne
  assert.equal((await c.confirm(q.id)).state,'complete');assert.equal(f.state.posts,1);
  assert.equal((await f.create().confirm(q.id)).state,'complete');assert.equal(f.state.posts,1);
  assert.ok(!JSON.stringify(f.sqlite.prepare('SELECT * FROM web_orders').all()).includes('secret'));
+});
+test('web KC and VP reconcile an inconsistent failure against ownership without resending',async()=>{
+ for(const mode of ['accessory','daily']){
+  const f=setup(),c=f.create(),price=mode==='accessory'?2500:1775;
+  const q=await c.quote({item,price,mode});
+  f.state.orderStatus='FAILED';
+  f.state.afterPost=()=>{f.state.ownershipUnavailable=true;};
+  assert.equal((await c.confirm(q.id)).state,'pending');
+  await assert.rejects(c.quote({item,price,mode}));
+  f.state.ownershipUnavailable=false;f.state.orderUnavailable=true;f.state.owns=true;
+  assert.equal((await c.status()).state,'complete');
+  assert.equal((await c.confirm(q.id)).state,'complete');
+  assert.equal(f.state.posts,1);
+ }
+});
+test('web explicit order failure with verified absence is not a success',async()=>{
+ const f=setup(),c=f.create(),q=await c.quote({item,price:2500,mode:'accessory'});
+ f.state.orderStatus='FAILED';f.state.afterPost=()=>{};
+ assert.equal((await c.confirm(q.id)).state,'failed');
+ assert.equal(f.state.posts,1);
 });
 test('separate Workers and quote IDs serialize through an atomic D1 claim',async()=>{
  const f=setup(),a=f.create(),b=f.create();const q1=await a.quote({item,price:1775}),q2=await b.quote({item,price:1775});f.state.fail=true;

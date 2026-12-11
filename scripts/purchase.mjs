@@ -82,7 +82,7 @@ export function createPurchaseController({ getSession, journalFile, request = fe
     if (!value) return { state: 'idle' };
     const messages = {
       complete: '商品の購入完了、または所持を確認しました。',
-      failed: '購入は完了していません。商品と価格を改めて確認してください。',
+      failed: 'Riot側で注文が成立しませんでした。VALORANTのゲーム内ストアで商品と残高を確認してください。',
       pending: '購入を処理中です。「購入結果を確認」で確認してください。',
       unknown: '購入結果を確認できません。二重購入を防ぐため再送信を停止しています。「購入結果を確認」を押してください。',
     };
@@ -102,13 +102,16 @@ export function createPurchaseController({ getSession, journalFile, request = fe
     if (!unresolved(record)) return result();
     try {
       const ctx = await context(session);
-      if (record.orderId) {
+      // Ownership is the outcome the user cares about. Check it independently
+      // before trusting a failed or unavailable order status.
+      if (await owned(ctx, session, record.skinId, record.itemTypeId)) {
+        stillSignedIn(session);
+        await save({ ...record, state: 'complete' });
+      } else if (record.orderId) {
         const data = await json(`${ctx.base}/store/v1/order/${record.orderId}`, { headers: ctx.headers });
         if (data.OrderID !== record.orderId || !['ACCEPTED', 'COMPLETE', 'FAILED'].includes(data.Status)) throw new Error('Invalid order status');
-        const state = data.Status === 'FAILED' ? 'failed' : data.Status === 'COMPLETE' && await owned(ctx, session, record.skinId, record.itemTypeId) ? 'complete' : 'pending';
-        await save({ ...record, state });
-      } else if (await owned(ctx, session, record.skinId, record.itemTypeId)) {
-        await save({ ...record, state: 'complete' });
+        stillSignedIn(session);
+        if (data.Status === 'FAILED') await save({ ...record, state: 'failed' });
       }
     } catch { /* Missing results must never authorize a second purchase. */ }
     stillSignedIn(session);
@@ -148,7 +151,7 @@ export function createPurchaseController({ getSession, journalFile, request = fe
         // https://github.com/PrometheuzzZ/valorant-api-docs/blob/trunk/valorant-api-types/src/endpoints/store/CreateOrder.ts
         const data = await json(`${ctx.base}/store/v1/order/`, { method: 'POST', headers: ctx.headers, body: JSON.stringify({ XID: next.xid, OfferID: offerId }) });
         if (!UUID.test(data.OrderID) || !['ACCEPTED', 'COMPLETE', 'FAILED'].includes(data.Status)) throw new Error('Unrecognized order result');
-        await save({ ...next, orderId: data.OrderID, state: data.Status === 'FAILED' ? 'failed' : 'pending' });
+        await save({ ...next, orderId: data.OrderID, state: 'pending' });
       } catch { /* The persisted unknown state blocks retries, including after restart. */ }
       return reconcile(session);
     }); },

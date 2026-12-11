@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { createPurchaseController } from './purchase.mjs';
@@ -27,7 +27,7 @@ async function setup(t, itemTypeId = SKIN) {
       return Response.json(itemTypeId === SKIN ? { SkinsPanelLayout: { SingleItemOffersRemainingDurationInSeconds: state.remaining, SingleItemOffers: [id(2)], SingleItemStoreOffers: [offer] } } : { AccessoryStore: { AccessoryStoreRemainingDurationInSeconds: state.remaining, AccessoryStoreOffers: [{ Offer: offer }] } });
     }
     if (url.includes('/wallet/')) return Response.json({ Balances: { [itemTypeId === SKIN ? VP : KC]: state.balance } });
-    if (url.includes('/entitlements/')) { assert.ok(url.endsWith('/' + state.itemTypeId)); return Response.json({ Entitlements: state.owned ? [{ ItemID: id(1) }] : [] }); }
+    if (url.includes('/entitlements/')) { if (state.ownershipUnavailable) throw Error('unavailable'); assert.ok(url.endsWith('/' + state.itemTypeId)); return Response.json({ Entitlements: state.owned ? [{ ItemID: id(1) }] : [] }); }
     if (url.endsWith('/order/') && options.method === 'POST') {
       state.purchases++;
       const saved = JSON.parse(await readFile(journalFile, 'utf8'));
@@ -39,7 +39,7 @@ async function setup(t, itemTypeId = SKIN) {
       if (state.timeout) throw new Error('private-network-error');
       return Response.json({ OrderID: id(3), Status: state.status });
     }
-    if (url.endsWith(`/order/${id(3)}`)) return Response.json({ OrderID: id(3), Status: state.status });
+    if (url.endsWith(`/order/${id(3)}`)) { if (state.orderUnavailable) throw Error('unavailable'); return Response.json({ OrderID: id(3), Status: state.status }); }
     throw new Error('Unexpected request');
   };
   const options = { journalFile, request, now: () => state.clock, getSession: () => { if (!session) throw new Error('signed out'); return session; } };
@@ -91,6 +91,30 @@ test('all accessory types use KC and persist typed ownership across an ambiguous
   }
 });
 
+test('KC and VP reconcile an inconsistent failure against ownership without resending', async t => {
+  for (const type of [Object.keys(accessoryTypes)[0], SKIN]) {
+    const { controller, quote, state } = await setup(t, type);
+    const value = await quote();
+    state.status = 'FAILED';
+    state.beforePost = () => { state.ownershipUnavailable = true; };
+    assert.equal((await controller.confirm({ quoteId: value.quoteId })).state, 'pending');
+    await assert.rejects(quote());
+    state.ownershipUnavailable = false;
+    state.orderUnavailable = true;
+    state.owned = true;
+    assert.equal((await controller.status()).state, 'complete');
+    assert.equal((await controller.confirm({ quoteId: value.quoteId })).state, 'complete');
+    assert.equal(state.purchases, 1);
+  }
+});
+test('an explicit order failure with verified absence is not a success', async t => {
+  const { controller, quote, state } = await setup(t, Object.keys(accessoryTypes)[0]);
+  const value = await quote();
+  state.status = 'FAILED';
+  assert.equal((await controller.confirm({ quoteId: value.quoteId })).state, 'failed');
+  assert.equal(state.purchases, 1);
+});
+
 test('stale price, insufficient balance, owned item, invalid input and expired quote never purchase', async t => {
   const { controller, quote, state } = await setup(t);
   await assert.rejects(controller.quote({ skinId: id(1), expectedPrice: 1775, mode: 'night-market' }));
@@ -139,7 +163,9 @@ test('corrupt or unwritable journal prevents all purchase submissions', async t 
   await writeFile(journalFile, 'broken-json');
   const corrupt = createPurchaseController(options);
   await assert.rejects(corrupt.quote({ skinId: id(1), expectedPrice: 1775 }), /購入記録/);
-  const unavailable = createPurchaseController({ ...options, journalFile: join(journalFile, 'cannot-write.json') });
+  const unwritable = journalFile + '.unwritable';
+  await mkdir(unwritable + '.tmp'); // Reading the journal succeeds; opening the temp file for writing must fail.
+  const unavailable = createPurchaseController({ ...options, journalFile: unwritable });
   const value = await unavailable.quote({ skinId: id(1), expectedPrice: 1775 });
   await assert.rejects(unavailable.confirm({ quoteId: value.quoteId }));
   assert.equal(state.purchases, 0);
