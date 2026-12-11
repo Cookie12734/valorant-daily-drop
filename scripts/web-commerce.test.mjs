@@ -79,7 +79,7 @@ test('web accessories buy all four types with KC and their own entitlement route
   assert.equal(q.currency,'KC');assert.equal(q.balance,3000);assert.equal(f.state.posts,0);
   assert.equal(f.sqlite.prepare('SELECT item_type FROM web_orders WHERE id=?').get(q.id).item_type,type);
   assert.equal((await f.create().confirm(q.id)).state,'complete');
-  assert.deepEqual(f.state.orders,[{XID:q.id,OfferID:offer}]);assert.ok(f.state.entitlementTypes.length>=3);
+  assert.deepEqual(f.state.orders,[{XID:q.id,OfferID:offer,PurchasePrice:{[KC]:2500}}]);assert.ok(f.state.entitlementTypes.length>=3);
   assert.ok(f.state.entitlementTypes.every(value=>value===type));
   assert.equal((await f.create().confirm(q.id)).state,'complete');assert.equal(f.state.posts,1);
  }

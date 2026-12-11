@@ -147,9 +147,9 @@ export function createPurchaseController({ getSession, journalFile, request = fe
         if (selected.expiresAt <= now()) throw new PurchaseError('購入確認の有効期限が切れました。もう一度確認してください。');
       } catch (error) { await save({ ...next, state: 'failed' }); throw error; }
       try {
-        // Unofficial contract; no live-money test. Never invent a retry or fallback payload.
-        // https://github.com/PrometheuzzZ/valorant-api-docs/blob/trunk/valorant-api-types/src/endpoints/store/CreateOrder.ts
-        const data = await json(`${ctx.base}/store/v1/order/`, { method: 'POST', headers: ctx.headers, body: JSON.stringify({ XID: next.xid, OfferID: offerId }) });
+        const order = { XID: next.xid, OfferID: offerId };
+        if (selected.mode === 'accessory') order.PurchasePrice = { [KC]: selected.price };
+        const data = await json(`${ctx.base}/store/v1/order/`, { method: 'POST', headers: ctx.headers, body: JSON.stringify(order) });
         if (!UUID.test(data.OrderID) || !['ACCEPTED', 'COMPLETE', 'FAILED'].includes(data.Status)) throw new Error('Unrecognized order result');
         await save({ ...next, orderId: data.OrderID, state: 'pending' });
       } catch { /* The persisted unknown state blocks retries, including after restart. */ }

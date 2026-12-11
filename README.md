@@ -63,7 +63,7 @@ preview.3／preview.4で「更新プログラムを起動できませんでし�
 
 送信前に商品・価格・残高・未所持であることを再確認します。確認内容は60秒で失効します。結果が不明な場合は自動再送せず、「購入結果を確認」から注文状態と所持状況を照合します。結果未確認の間は、アプリを再起動しても次の購入を止めます。記録の破損や保存失敗時も購入を止めます。
 
-実アカウントのVPを消費するテストは行っていません。[非公式のCreate Order定義](https://github.com/PrometheuzzZ/valorant-api-docs/blob/trunk/valorant-api-types/src/endpoints/store/CreateOrder.ts)に基づく実験的な実装です。`XID`には要求ごとに生成したUUIDを使用しますが、その識別子の意味と現在の認証方式での購入成功は未確認です。APIには確認価格を拘束するフィールドが確認できていないため、送信直前の再確認を行ってもサーバー側の価格変更を原子的に防ぐことはできません。未確認の購入要求を別の形式で送り直す処理はありません。
+購入には非公式のCreate Order APIを使用し、`XID`には注文ごとに生成したUUIDを渡します。アクセサリーの注文では、ゲームクライアントの注文形式に合わせて、`PurchasePrice` にKCの通貨IDと確認済みの金額を指定します。実アカウントでの購入成立は未検証です。[Create Orderの参考資料](https://github.com/PrometheuzzZ/valorant-api-docs/blob/trunk/valorant-api-types/src/endpoints/store/CreateOrder.ts)
 
 ## 接続先と保存する情報
 

@@ -32,7 +32,9 @@ async function setup(t, itemTypeId = SKIN) {
       state.purchases++;
       const saved = JSON.parse(await readFile(journalFile, 'utf8'));
       assert.equal(saved.state, 'unknown', 'persist before sending');
-      assert.deepEqual(JSON.parse(options.body), { XID: saved.xid, OfferID: id(2) });
+      const expected = { XID: saved.xid, OfferID: id(2) };
+      if (itemTypeId !== SKIN) expected.PurchasePrice = { [KC]: state.price };
+      assert.deepEqual(JSON.parse(options.body), expected);
       assert.equal(JSON.stringify(saved).includes('private-'), false);
       assert.equal(JSON.stringify(saved).includes(session.subject), false);
       await state.beforePost?.();
@@ -89,6 +91,16 @@ test('all accessory types use KC and persist typed ownership across an ambiguous
     assert.equal((await restarted.status()).state, 'complete');
     assert.equal(state.purchases, 1);
   }
+});
+
+test('a 4500 KC card order includes the confirmed KC price and completes once', async t => {
+  const { controller, state } = await setup(t, '3f296c07-64c3-494c-923b-fe692a4fa1bd');
+  state.price = 4500;
+  const quote = await controller.quote({ skinId: id(1), expectedPrice: 4500, mode: 'accessory' });
+  state.beforePost = () => { state.status = 'COMPLETE'; state.owned = true; };
+  assert.equal((await controller.confirm({ quoteId: quote.quoteId })).state, 'complete');
+  assert.equal((await controller.confirm({ quoteId: quote.quoteId })).state, 'complete');
+  assert.equal(state.purchases, 1);
 });
 
 test('KC and VP reconcile an inconsistent failure against ownership without resending', async t => {

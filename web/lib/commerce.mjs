@@ -96,7 +96,9 @@ export function createWebCommerce({db,owner,account,client,now=Date.now}){
      if(claim.meta?.changes!==1)return this.status();
      try{
        // Exactly one POST. A crash or any ambiguous response leaves a durable block.
-       const order=await client.json('購入送信',`${client.ctx.base}/store/v1/order/`,{method:'POST',headers:client.ctx.headers,body:JSON.stringify({XID:id,OfferID:record.offer})});
+       const body = { XID: id, OfferID: live.offer };
+       if (live.itemType !== SKIN) body.PurchasePrice = { [KC]: record.price };
+       const order=await client.json('購入送信',`${client.ctx.base}/store/v1/order/`,{method:'POST',headers:client.ctx.headers,body:JSON.stringify(body)});
        if(!uuid.test(order?.OrderID)||!['ACCEPTED','COMPLETE','FAILED'].includes(order.Status))throw Error();
        await run("UPDATE web_orders SET order_id=?,state=? WHERE id=? AND state='unknown'",order.OrderID,'pending',id);
      }catch{}
