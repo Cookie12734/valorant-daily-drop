@@ -1,3 +1,4 @@
+import {markOwnedOffers} from '../../dist/shop.mjs';
 import {nightMarketFromStorefront} from '../../scripts/night-market.mjs';
 import {playerNameFromAccount} from '../../scripts/riot-id.mjs';
 import {accessoryFromStorefront,accessoryTypes} from '../../dist/accessory.mjs';
@@ -64,6 +65,7 @@ export async function loadMarket(client,mode='daily') {
   const {json,session,playerName} = client;
   if(!['daily','night','accessory'].includes(mode))throw new ProbeError('ショップ種類確認');
   const store = await client.getStore();
+  const readInventory = type => json('所持確認',`${client.ctx.base}/store/v1/entitlements/${session.subject}/${type}`,{headers:client.ctx.headers});
   if(mode !== 'daily') {
     let normalized;
     try {normalized=mode==='night'?nightMarketFromStorefront(store,session.shard):accessoryFromStorefront(store,session.shard);}catch {throw new ProbeError('ショップ形式確認');}
@@ -77,10 +79,11 @@ export async function loadMarket(client,mode='daily') {
       }catch{}
       return {id:offer.id,name,image,price:offer.price,...(mode==='night'?{originalPrice:offer.originalPrice,discountPercent:offer.discountPercent}:{itemTypeId:offer.itemTypeId,typeLabel:type[1]})};
     }));
+    if (mode === 'accessory') await markOwnedOffers(items, readInventory);
     return {ok:true,playerName,mode,items,currency:mode==='accessory'?'KC':'VP',active:mode==='night'?normalized.active:items.length>0,checkedAt:normalized.fetchedAt,expiresAt:normalized.expiresAt};
   }
   const offers = store?.SkinsPanelLayout?.SingleItemStoreOffers;
-  if (!Array.isArray(offers) || offers.length < 1 || offers.length > 4) throw new ProbeError('ショップ形式確認');
+  if (!Array.isArray(offers) || offers.length > 4) throw new ProbeError('ショップ形式確認');
   const items = [];
   for (const offer of offers) {
     const id = offer?.Rewards?.[0]?.ItemID;
@@ -95,6 +98,7 @@ export async function loadMarket(client,mode='daily') {
     } catch {}
     items.push({id,name,price,image});
   }
+  await markOwnedOffers(items, readInventory);
   const seconds = store?.SkinsPanelLayout?.SingleItemOffersRemainingDurationInSeconds;
   const now = Date.now();
   const expiresAt = Number.isSafeInteger(seconds) && seconds >= 0 && seconds <= 86400
@@ -110,11 +114,11 @@ export function safeImage(value) {
 // Only public shop fields may cross into browser storage, never credentials.
 export function shopSnapshot(value) {
   const mode=value?.mode ?? 'daily';
-  if (!['daily','night','accessory'].includes(mode) || !value?.ok || !Array.isArray(value.items) || value.items.length > (mode==='night'?6:4) || mode==='daily' && value.items.length<1 || typeof value.checkedAt !== 'string' || !Number.isFinite(Date.parse(value.checkedAt))) return null;
+  if (!['daily','night','accessory'].includes(mode) || !value?.ok || !Array.isArray(value.items) || value.items.length > (mode==='night'?6:4) || typeof value.checkedAt !== 'string' || !Number.isFinite(Date.parse(value.checkedAt))) return null;
   const items = [];
   for (const item of value.items) {
     if (!uuid.test(item?.id ?? '') || typeof item.name !== 'string' || !Number.isSafeInteger(item.price) || item.price < 0) return null;
-    const extra={};
+    const extra=item.owned===true && mode!=='night' ? {owned:true} : {};
     if(mode==='night'){
       if(!Number.isSafeInteger(item.originalPrice)||item.originalPrice<item.price||!Number.isSafeInteger(item.discountPercent)||item.discountPercent<0||item.discountPercent>100)return null;
       extra.originalPrice=item.originalPrice;extra.discountPercent=item.discountPercent;

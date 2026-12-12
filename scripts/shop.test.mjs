@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSnapshot, parseNightMarket, remainingTime } from '../dist/shop.mjs';
+import { retainPurchasedCards, parseSnapshot, parseNightMarket, remainingTime } from '../dist/shop.mjs';
 
 test('Night Market imports validate discounts and strip extra fields', () => {
   const market = { schemaVersion: 1, kind: 'night-market', source: 'riot-login', region: 'ap', active: true,
@@ -30,4 +30,12 @@ test('snapshot validation, secret stripping, expiry and malformed input', () => 
     { ...shop, offers: [{ ...shop.offers[0], price: 1.5 }] },
     { ...shop, offers: [shop.offers[0], shop.offers[0]] }]) assert.throws(() => parseSnapshot(invalid));
   assert.equal(parseSnapshot({ ...shop, offers: [] }).offers.length, 0);
+});
+
+test('confirmed cards keep their slot through a refresh until the rotation expires', () => {
+  const bought = { id: 'card', owned: true };
+  const other = { id: 'skin' };
+  const previous = { offers: [other, bought], expiresAt: '2026-12-12T10:00:00Z' };
+  assert.deepEqual(retainPurchasedCards(previous, [other], '2026-12-12T09:59:00Z'), [other, bought]);
+  assert.deepEqual(retainPurchasedCards(previous, [other], previous.expiresAt), [other]);
 });

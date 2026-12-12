@@ -1,5 +1,5 @@
 import { accessoryFromStorefront } from '../dist/accessory.mjs';
-import { walletFromResponse } from '../dist/shop.mjs';
+import { markOwnedOffers, walletFromResponse } from '../dist/shop.mjs';
 import { readFile, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { request as httpsRequest } from 'node:https';
@@ -112,6 +112,10 @@ export async function fetchShopSnapshot(mode = 'daily') {
     const headers = { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${auth.accessToken}`, 'X-Riot-Entitlements-JWT': auth.token, 'X-Riot-ClientPlatform': PLATFORM, 'X-Riot-ClientVersion': version };
     if (mode === 'wallet') return walletFromResponse(await remoteJson(`https://pd.${context.shard}.a.pvp.net/store/v1/wallet/${auth.subject}`, headers));
     const store = await remoteJson(`https://pd.${context.shard}.a.pvp.net/store/v3/storefront/${auth.subject}`, headers, { method: 'POST', body: '{}' });
-    return mode === 'accessory' ? accessoryFromStorefront(store, context.shard) : mode === 'night-market' ? nightMarketFromStorefront(store, context.shard) : snapshotFromStorefront(store, context.shard);
+    const snapshot = mode === 'accessory' ? accessoryFromStorefront(store, context.shard) : mode === 'night-market' ? nightMarketFromStorefront(store, context.shard) : snapshotFromStorefront(store, context.shard);
+    if (mode !== 'night-market') {
+      await markOwnedOffers(snapshot.offers, type => remoteJson(`https://pd.${context.shard}.a.pvp.net/store/v1/entitlements/${auth.subject}/${type}`, headers));
+    }
+    return snapshot;
   } catch { throw new Error('ショップを取得できません。VALORANT を起動してログインし、もう一度お試しください。'); }
 }

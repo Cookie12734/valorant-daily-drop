@@ -1,11 +1,12 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {shopSnapshot,parseCallback} from '../lib/shop-probe.mjs';
+import {retainPurchasedCards} from '../../dist/shop.mjs';
 type Mode='daily'|'night'|'accessory';
-type Item={id:string;name:string;price:number;image:string|null;originalPrice?:number;discountPercent?:number;typeLabel?:string};
+type Item={id:string;owned?:boolean;name:string;price:number;image:string|null;originalPrice?:number;discountPercent?:number;typeLabel?:string};
 type Snapshot={ok:boolean;mode:Mode;items:Item[];checkedAt:string;expiresAt:string|null;currency:string;active:boolean};
 type Quote={id:string;item:string;price:number;balance:number;expiresAt:string;currency:string;name:string};
-type Purchase={state:string;message:string};
+type Purchase={state:string;message:string;item?:string;mode?:Mode};
 type APIResponse={error?:string;playerName?:string;quote:Omit<Quote,'name'>;purchase:Purchase;wallet:{vp:number;rp:number;kc:number};paymentURL:string};
 const labels:Record<Mode,string>={daily:'デイリーショップ',night:'ナイトマーケット',accessory:'アクセサリー'};
 const formatDate=(date:string)=>new Date(date).toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
@@ -14,6 +15,7 @@ export default function Shop({storageKey}:{storageKey:string}){
  const [phase,setPhase]=useState<'idle'|'starting'|'login'|'checking'>('idle'),[login,setLogin]=useState(''),[value,setValue]=useState('');
  const [busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[now,setNow]=useState(0),[online,setOnline]=useState(true);
  const [account,setAccount]=useState<{playerName?:string}|null>(null),[wallet,setWallet]=useState<{vp:number;rp:number;kc:number}|null>(null);
+ const liveShops=useRef<Partial<Record<Mode,Snapshot>>>({});
  const connected=account!==null;
  const [quote,setQuote]=useState<Quote|null>(null),[purchase,setPurchase]=useState<Purchase|null>(null),[paymentURL,setPaymentURL]=useState('');
  const auth=useRef<{url:string;expires:number}|null>(null),loginExpires=useRef(0),lock=useRef(false);
@@ -25,13 +27,13 @@ export default function Shop({storageKey}:{storageKey:string}){
    for(const key of ['daily','night','accessory'] as Mode[])try{const data=shopSnapshot(JSON.parse(localStorage.getItem(storageKey+':'+key)||(key==='daily'?localStorage.getItem(storageKey):null)||'null'));if(data&&data.mode===key)cached[key]=data as Snapshot;}catch{}
    setShops(cached);setReady(true);
    try{const expires=Number(sessionStorage.getItem(pendingKey));if(expires>Date.now()){loginExpires.current=expires;setPhase('login');}}catch{}
-   const update=()=>{const time=Date.now();setNow(time);setOnline(navigator.onLine);if(auth.current&&auth.current.expires<=time){auth.current=null;setAccount(null);setQuote(null);setPaymentURL('');setWallet(null);setNotice('接続の有効期限が切れました。Riotに再接続してください。');}};
+   const update=()=>{const time=Date.now();setNow(time);setOnline(navigator.onLine);if(auth.current&&auth.current.expires<=time){auth.current=null;liveShops.current={};setAccount(null);setQuote(null);setPaymentURL('');setWallet(null);setNotice('接続の有効期限が切れました。Riotに再接続してください。');}};
    update();const timer=setInterval(update,1000);window.addEventListener('online',update);window.addEventListener('offline',update);
    return()=>{clearInterval(timer);window.removeEventListener('online',update);window.removeEventListener('offline',update);auth.current=null;};
  },[storageKey,pendingKey]);
  useEffect(()=>{if(quote)confirmation.current?.focus();},[quote]);
  function clearPending(){try{sessionStorage.removeItem(pendingKey);}catch{}setLogin('');setValue('');}
- function clearConnection(){auth.current=null;setAccount(null);setWallet(null);setQuote(null);setPaymentURL('');setPurchase(null);}
+ function clearConnection(){auth.current=null;liveShops.current={};setAccount(null);setWallet(null);setQuote(null);setPaymentURL('');setPurchase(null);}
  async function request(action:string,body:Record<string,unknown>={}){
    if(!auth.current||auth.current.expires<=Date.now())throw Error('接続の有効期限が切れました。Riotに再接続してください。');
    const response=await fetch('/api/probe?action='+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,url:auth.current.url}),cache:'no-store'});
@@ -48,7 +50,16 @@ export default function Shop({storageKey}:{storageKey:string}){
    if(!auth.current||auth.current.expires<=Date.now())throw Error('接続の有効期限が切れました。Riotに再接続してください。');
    const snapshot=shopSnapshot(data) as Snapshot|null;if(!snapshot)throw Error('ショップの形式を確認できませんでした。');
    setAccount({playerName:data.playerName});
-   setShops(previous=>({...previous,[snapshot.mode]:snapshot}));setNow(Date.now());
+   const prior = liveShops.current[snapshot.mode];
+   if (prior && snapshot.mode !== 'night') {
+     snapshot.items = retainPurchasedCards({offers:prior.items,expiresAt:prior.expiresAt},snapshot.items,snapshot.checkedAt);
+   }
+   snapshot.active = snapshot.items.length > 0 || snapshot.active;
+   saveCards(snapshot);setNow(Date.now());
+ }
+ function saveCards(snapshot:Snapshot){
+   liveShops.current[snapshot.mode]=snapshot;
+   setShops(previous=>({...previous,[snapshot.mode]:snapshot}));
    try{localStorage.setItem(storageKey+':'+snapshot.mode,JSON.stringify(snapshot));}catch{setNotice('ショップを取得しました。このブラウザーでは端末保存できません。');}
  }
  async function start(){await run('ログイン準備',async()=>{
@@ -87,6 +98,10 @@ export default function Shop({storageKey}:{storageKey:string}){
  async function purchaseQuote(item:Item){setQuote(null);await run('価格・所持確認',async()=>{const data=await request('quote',{item:{item:item.id,price:item.price,mode}});setQuote({...data.quote,name:item.name});});}
  async function applyPurchase(result:Purchase){
    setPurchase(result);if(result.state!=='complete')return;
+   const current = result.mode && liveShops.current[result.mode];
+   if (current && current.items.some(item => item.id === result.item)) {
+     saveCards({...current,items:current.items.map(item => item.id === result.item ? {...item,owned:true} : item)});
+   }
    try{setWallet((await request('wallet')).wallet);}catch{setNotice('購入結果を取得しました。残高は手動で更新してください。');}
    if(mode==='accessory')try{save(await request('check',{mode}));}catch{setNotice('購入結果を取得しました。残高とアクセサリーは手動で再取得してください。');}
  }
@@ -100,7 +115,7 @@ export default function Shop({storageKey}:{storageKey:string}){
    if(url.origin!=='https://pmc.pay.riotgames.com'||url.pathname!=='/start'||url.username||url.password)throw Error('決済URLを確認できません。');
    setPaymentURL(url.href);
  });}
- function forget(){try{for(const key of ['',':daily',':night',':accessory'])localStorage.removeItem(storageKey+key);}catch{setError('保存データを消去できませんでした。ブラウザーのサイトデータ設定から削除してください。');return;}setShops({});setNotice('端末に保存したショップを消去しました。サーバーの購入記録は二重送信防止のため保持します。');}
+ function forget(){try{for(const key of ['',':daily',':night',':accessory'])localStorage.removeItem(storageKey+key);}catch{setError('保存データを消去できませんでした。ブラウザーのサイトデータ設定から削除してください。');return;}liveShops.current={};setShops({});setNotice('端末に保存したショップを消去しました。サーバーの購入記録は二重送信防止のため保持します。');}
  const remaining=shop?.expiresAt?Math.max(0,Math.ceil((Date.parse(shop.expiresAt)-now)/1000)):null;
  const expired=remaining===0;
  const clock=remaining===null?'期限不明':[Math.floor(remaining/3600),Math.floor(remaining%3600/60),remaining%60].map(v=>String(v).padStart(2,'0')).join(' : ');
@@ -119,7 +134,7 @@ export default function Shop({storageKey}:{storageKey:string}){
     <div className="toolbar"><h2 id="offers-title"><span className="marker"/>{labels[mode]} <span className="muted">{shop?String(shop.items.length).padStart(2,'0'):'—'}</span></h2><span className="small">{shop?'最終取得 '+formatDate(shop.checkedAt):'PCの起動は不要'}</span></div>
     {expired&&<p className="notice">前回取得したショップです。再取得して現在の商品を確認してください。</p>}
     {shop?.active&&!shop.expiresAt&&<p className="notice">更新期限が不明です。最終取得時点の内容を表示しています。</p>}
-    {shop?.items.length?<div className={'offers'+(expired?' expired':'')}>{shop.items.map((item,i)=><article className="offer" key={item.id}><div className="offer-art"><span className="offer-number">{String(i+1).padStart(2,'0')}{item.discountPercent!==undefined&&` / ${item.discountPercent}% OFF`}</span>{item.image?<img src={item.image} alt="" referrerPolicy="no-referrer" onError={e=>{e.currentTarget.hidden=true;}}/>:<span className="muted">{item.typeLabel==='プレイヤータイトル'?'TITLE':'画像なし'}</span>}</div><div className="offer-info"><h3>{item.name}</h3>{item.typeLabel&&<p className="small">{item.typeLabel}</p>}{item.originalPrice!==undefined&&<del className="small">{item.originalPrice.toLocaleString()} VP</del>}<p className="price">{item.price.toLocaleString()} <span>{shop.currency}</span></p>{mode!=='night'&&<button className="quiet buy-button" disabled={disabled||expired||remaining===null||!!unresolved} onClick={()=>purchaseQuote(item)}>購入内容を確認</button>}</div></article>)}</div>:<div className="empty"><span className="empty-mark" aria-hidden="true">↗</span><h2>{!ready?'読み込んでいます…':shop?mode==='night'?'ナイトマーケットは開催されていません':'表示できる商品がありません':`${labels[mode]}を確認しましょう`}</h2><p>{shop?'最終取得時点の情報です。再取得で最新の状態を確認できます。':'Riotに接続すると、商品と価格が表示されます。'}</p></div>}
+    {shop?.items.length?<div className={'offers'+(expired?' expired':'')}>{shop.items.map((item,i)=><article className="offer" data-owned={item.owned || undefined} key={item.id}><div className="offer-art"><span className="offer-number">{String(i+1).padStart(2,'0')}{item.discountPercent!==undefined&&` / ${item.discountPercent}% OFF`}</span>{item.image?<img src={item.image} alt="" referrerPolicy="no-referrer" onError={e=>{e.currentTarget.hidden=true;}}/>:<span className="muted">{item.typeLabel==='プレイヤータイトル'?'TITLE':'画像なし'}</span>}</div><div className="offer-info"><h3>{item.name}</h3>{item.typeLabel&&<p className="small">{item.typeLabel}</p>}{item.originalPrice!==undefined&&<del className="small">{item.originalPrice.toLocaleString()} VP</del>}<p className="price">{item.price.toLocaleString()} <span>{shop.currency}</span></p>{mode!=='night'&&<button className="quiet buy-button" disabled={item.owned||disabled||expired||remaining===null||!!unresolved} onClick={()=>purchaseQuote(item)}>{item.owned?'購入済み':'購入内容を確認'}</button>}</div></article>)}</div>:<div className="empty"><span className="empty-mark" aria-hidden="true">↗</span><h2>{!ready?'読み込んでいます…':shop?mode==='night'?'ナイトマーケットは開催されていません':'表示できる商品がありません':`${labels[mode]}を確認しましょう`}</h2><p>{shop?'最終取得時点の情報です。再取得で最新の状態を確認できます。':'Riotに接続すると、商品と価格が表示されます。'}</p></div>}
     {mode==='night'&&<p className="small">ナイトマーケットは閲覧に対応しています。</p>}
    </section>
    <section className="account-tools" aria-label="残高と購入"><div className="toolbar"><h2>残高と購入</h2><span className="small">{connected?'接続中 · 開始から10分間':'操作するにはRiotへ接続してください'}</span></div>

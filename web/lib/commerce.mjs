@@ -26,7 +26,7 @@ export async function accountHash(subject){
 const unresolved=record=>record&&['unknown','pending'].includes(record.state);
 function result(record){
  const messages={idle:'未確認の購入はありません。',quote:'購入確認待ちです。',unknown:'購入結果が未確認です。再送信せず「購入結果を確認」を押してください。',pending:'購入を処理中です。「購入結果を確認」を押してください。',complete:'商品の所持を確認しました。',failed:'Riot側で注文が成立しませんでした。VALORANTのゲーム内ストアで商品と残高を確認してください。'};
- return {state:record?.state||'idle',message:messages[record?.state||'idle']};
+ return {state:record?.state||'idle',message:messages[record?.state||'idle'],...(record?.state==='complete' && {item:record.item,mode:record.item_type===SKIN?'daily':'accessory'})};
 }
 export function createWebCommerce({db,owner,account,client,now=Date.now}){
  if(!db)throw new CommerceError('購入記録に接続できないため、購入できません。');

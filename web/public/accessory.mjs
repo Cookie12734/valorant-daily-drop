@@ -24,7 +24,7 @@ export function parseAccessory(value) {
   if (!Number.isFinite(fetched) || fetched > Date.now() + 300000 || !Number.isFinite(expires) || expires < fetched || expires - fetched > 7 * 86400000) fail();
   const offers = value.offers.map(offer => {
     if (!offer || !UUID.test(offer.id) || !UUID.test(offer.offerId) || !Object.hasOwn(accessoryTypes, offer.itemTypeId) || !Number.isSafeInteger(offer.price) || offer.price <= 0 || offer.price > 10000) fail();
-    return { id: offer.id.toLowerCase(), offerId: offer.offerId.toLowerCase(), itemTypeId: offer.itemTypeId, price: offer.price };
+    return { id: offer.id.toLowerCase(), offerId: offer.offerId.toLowerCase(), itemTypeId: offer.itemTypeId, price: offer.price, ...(offer.owned === true && { owned: true }) };
   });
   if (new Set(offers.map(o => o.id)).size !== offers.length || new Set(offers.map(o => o.offerId)).size !== offers.length) fail();
   return { schemaVersion: 1, kind: 'accessory', source: value.source, region: value.region, fetchedAt: new Date(fetched).toISOString(), expiresAt: new Date(expires).toISOString(), offers };

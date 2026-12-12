@@ -86,7 +86,7 @@ export function createPurchaseController({ getSession, journalFile, request = fe
       pending: '購入を処理中です。「購入結果を確認」で確認してください。',
       unknown: '購入結果を確認できません。二重購入を防ぐため再送信を停止しています。「購入結果を確認」を押してください。',
     };
-    return { state: value.state, message: messages[value.state] };
+    return { state: value.state, message: messages[value.state], ...(value.state === 'complete' && { item: value.skinId, mode: !value.itemTypeId || value.itemTypeId === SKIN ? 'daily' : 'accessory' }) };
   }
   async function run(action) {
     if (busy) throw new PurchaseError('購入処理中です。少し待ってから結果を確認してください。');

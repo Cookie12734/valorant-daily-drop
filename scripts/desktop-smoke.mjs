@@ -50,6 +50,7 @@ app.once('browser-window-created', (_event, window) => {
         const originalFetch = window.fetch;
         let active = true;
         let walletMode = 'success', vp = 1200, releaseWallet, insufficient = false, topupStarts = 0;
+        let purchasedItem, purchasedMode;
         let purchaseResult = 'idle', confirmations = 0, loseResponse = false;
         const offers = Array.from({length:6}, (_, i) => ({id:'00000000-0000-0000-0000-' + String(i + 1).padStart(12,'0'), price:1000, originalPrice:2000, discountPercent:50}));
         const base = {schemaVersion:1,source:'riot-login',region:'ap',fetchedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+3600000).toISOString()};
@@ -64,11 +65,11 @@ app.once('browser-window-created', (_event, window) => {
           }
           if (url === '/api/shop') return Response.json({...base,offers:offers.slice(0,4)});
           if (url === '/api/night-market') return Response.json({...base,kind:'night-market',active,expiresAt:active?base.expiresAt:null,offers:active?offers:[]});
-          if (url === '/api/accessory') return Response.json({...base,kind:'accessory',offers:offers.slice(0,4).map((o,i)=>({id:o.id,offerId:o.id,price:4000,itemTypeId:['dd3bf334-87f3-40bd-b043-682a57a8dc3a','d5f120f8-ff8c-4aac-92ea-f2b5acbe9475','3f296c07-64c3-494c-923b-fe692a4fa1bd','de7caa6b-adf7-4588-bbd1-143831e786c6'][i]}))});
+          if (url === '/api/accessory') return Response.json({...base,kind:'accessory',offers:offers.slice(0,4).filter(o=>purchaseResult!=='complete' || o.id!==purchasedItem).map((o,i)=>({id:o.id,offerId:o.id,price:4000,itemTypeId:['dd3bf334-87f3-40bd-b043-682a57a8dc3a','d5f120f8-ff8c-4aac-92ea-f2b5acbe9475','3f296c07-64c3-494c-923b-fe692a4fa1bd','de7caa6b-adf7-4588-bbd1-143831e786c6'][i]}))});
           if (url === '/api/topup/start') { topupStarts++; return Response.json({state:'open'}); }
           if (url === '/api/topup/status') { vp=2300; insufficient=false; return Response.json({state:'closed'}); }
-          if (url === '/api/purchase/status') return Response.json({state:purchaseResult});
-          if (url === '/api/purchase/quote') { const input=JSON.parse(options.body); if(insufficient) return Response.json({error:'VPが不足しています。',code:'INSUFFICIENT_VP'},{status:409}); return Response.json({quoteId:crypto.randomUUID(),skinId:input.skinId,currency:input.mode==='accessory'?'KC':'VP',price:input.expectedPrice,balance:5000,expiresAt:new Date(Date.now()+60000).toISOString()}); }
+          if (url === '/api/purchase/status') return Response.json({state:purchaseResult,item:purchasedItem,mode:purchasedMode});
+          if (url === '/api/purchase/quote') { const input=JSON.parse(options.body); purchasedItem=input.skinId; purchasedMode=input.mode||'daily'; if(insufficient) return Response.json({error:'VPが不足しています。',code:'INSUFFICIENT_VP'},{status:409}); return Response.json({quoteId:crypto.randomUUID(),skinId:input.skinId,currency:input.mode==='accessory'?'KC':'VP',price:input.expectedPrice,balance:5000,expiresAt:new Date(Date.now()+60000).toISOString()}); }
           if (url === '/api/purchase/confirm') { confirmations++; purchaseResult=loseResponse?'unknown':'pending'; if(loseResponse) throw new TypeError('test lost response'); return Response.json({state:purchaseResult}); }
           return originalFetch(url, options);
         };
@@ -119,7 +120,8 @@ app.once('browser-window-created', (_event, window) => {
           purchaseResult='complete';
           document.querySelector('#purchase-check-button').click();
           await wait(()=>document.querySelector('#purchase-dialog').dataset.state==='complete' && !document.querySelector('#load-button').disabled);
-          const accessoryPurchased=confirmations===1;
+          const ownedCard = () => document.querySelector('.skin-card[data-owned="true"]:disabled');
+          const accessoryPurchased=confirmations===1 && ownedCard()?.textContent.includes('購入済み');
           document.querySelector('#purchase-cancel-button').click();
           confirmations=0; purchaseResult='idle';
           document.querySelector('#daily-button').click();
@@ -159,7 +161,7 @@ app.once('browser-window-created', (_event, window) => {
           purchaseResult='complete';
           document.querySelector('#purchase-check-button').click();
           await wait(()=>document.querySelector('#purchase-dialog').dataset.state==='complete' && !document.querySelector('#load-button').disabled);
-          const completed=!document.querySelector('#purchase-result').hidden;
+          const completed=!document.querySelector('#purchase-result').hidden && ownedCard()?.textContent.includes('購入済み');
           document.querySelector('#purchase-cancel-button').click();
           loseResponse=true;
           document.querySelectorAll('.skin-card')[1].click();

@@ -1,6 +1,7 @@
 import { accessoryFromStorefront } from '../dist/accessory.mjs';
 import { walletFromResponse } from '../dist/shop.mjs';
 import { randomBytes } from 'node:crypto';
+import { markOwnedOffers } from '../dist/shop.mjs';
 import { snapshotFromStorefront } from './riot-client.mjs';
 import { playerNameFromAccount } from './riot-id.mjs';
 import { nightMarketFromStorefront } from './night-market.mjs';
@@ -70,7 +71,11 @@ export async function sessionShop(session, request = fetch, mode = 'daily') {
     try { return walletFromResponse(wallet); } catch { throw new LoginError('残高情報を読み取れません。再取得してください。'); }
   }
   const store = await riotJson(`https://pd.${session.shard}.a.pvp.net/store/v3/storefront/${session.subject}`, { method: 'POST', body: '{}', headers }, request);
-  return { ...(mode === 'accessory' ? accessoryFromStorefront(store, session.shard) : mode === 'night-market' ? nightMarketFromStorefront(store, session.shard) : snapshotFromStorefront(store, session.shard)), source: 'riot-login' };
+  const snapshot = { ...(mode === 'accessory' ? accessoryFromStorefront(store, session.shard) : mode === 'night-market' ? nightMarketFromStorefront(store, session.shard) : snapshotFromStorefront(store, session.shard)), source: 'riot-login' };
+  if (mode !== 'night-market') {
+    await markOwnedOffers(snapshot.offers, type => riotJson(`https://pd.${session.shard}.a.pvp.net/store/v1/entitlements/${session.subject}/${type}`, { headers }, request));
+  }
+  return snapshot;
 }
 
 // ponytail: one local user per helper process; do not expose this server to a network.

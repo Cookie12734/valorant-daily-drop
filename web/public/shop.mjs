@@ -1,5 +1,32 @@
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const currencies = { VP: '85ad13f7-3d1b-5128-9eb2-7cd8ee0b5741', RP: 'e59aa87c-4cbf-517a-5983-6e81511be9b7', KC: '85ca954a-41f2-ce94-9b45-8ca3dd39a00d' };
+// The entitlement API groups inventory by reward type. Return only matches for visible offers.
+export async function markOwnedOffers(offers, readEntitlements) {
+  const skinLevel = 'e7c63390-eda7-46e0-bb7a-a6abdacd2433';
+  const types = new Set(offers.map(offer => offer.itemTypeId ?? skinLevel));
+  await Promise.all(Array.from(types, async type => {
+    let inventory;
+    try { inventory = await readEntitlements(type); } catch { return; }
+    if (!Array.isArray(inventory?.Entitlements)) return;
+    const ids = new Set(inventory.Entitlements.filter(item => UUID.test(item?.ItemID)).map(item => item.ItemID.toLowerCase()));
+    for (const offer of offers) {
+      if ((offer.itemTypeId ?? skinLevel) === type && ids.has(offer.id.toLowerCase())) offer.owned = true;
+    }
+  }));
+}
+
+export function retainPurchasedCards(previous, offers, fetchedAt) {
+  if (!previous || !(Date.parse(previous.expiresAt) > Date.parse(fetchedAt))) return offers;
+  const cards = [...offers];
+  previous.offers.forEach((old, index) => {
+    if (!old.owned) return;
+    const current = cards.findIndex(card => card.id === old.id);
+    if (current >= 0) cards[current] = { ...cards[current], owned: true };
+    else if (cards.length < 4) cards.splice(index, 0, old);
+  });
+  return cards;
+}
+
 export function parseWallet(value) {
   return Object.fromEntries(Object.keys(currencies).map(code => {
     const balance = value?.[code];
@@ -39,7 +66,7 @@ export function parseSnapshot(value) {
         (offer.price !== null && (!Number.isSafeInteger(offer.price) || offer.price < 0 || offer.price > 1000000))) {
       throw new Error('ショップのアイテム情報が正しくありません。ファイルを再取得してください。');
     }
-    return { id: offer.id.toLowerCase(), price: offer.price };
+    return { id: offer.id.toLowerCase(), price: offer.price, ...(offer.owned === true && { owned: true }) };
   });
   if (new Set(offers.map(offer => offer.id)).size !== offers.length) {
     throw new Error('ショップのアイテムが重複しています。ファイルを再取得してください。');

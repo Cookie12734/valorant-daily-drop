@@ -34,6 +34,7 @@ test('Riot login callback binding, downstream requests and logout races', async 
     else if (url.includes('entitlements.auth')) data = { entitlements_token: 'test.entitlement' };
     else if (url.includes('riot-geo')) data = { affinities: { live: 'br' } };
     else if (url.endsWith('/version')) data = { data: { riotClientVersion: 'release-13.06-shipping-18-5590001' } };
+    else if (url.includes('/store/v1/entitlements/')) data = { Entitlements: [{ ItemID: id }] };
     else data = { SkinsPanelLayout: { SingleItemOffers: [id], SingleItemOffersRemainingDurationInSeconds: 100, SingleItemStoreOffers: [{ OfferID: id, Cost: { '85ad13f7-3d1b-5128-9eb2-7cd8ee0b5741': 1775 }, Rewards: [{ ItemID: id }] }] } };
     return Response.json(data);
   };
@@ -47,10 +48,12 @@ test('Riot login callback binding, downstream requests and logout races', async 
   assert.equal(JSON.stringify(shop).includes('test.'), false);
   assert.ok(calls.every(call => call.options.redirect === 'error'));
   assert.equal(calls.find(call => call.url.endsWith('/version')).options.headers, undefined);
-  assert.equal(calls.at(-1).url, `https://pd.na.a.pvp.net/store/v3/storefront/${id}`);
-  assert.equal(calls.at(-1).options.method, 'POST');
-  assert.equal(calls.at(-1).options.body, '{}');
-  assert.equal(calls.at(-1).options.headers['X-Riot-Entitlements-JWT'], 'test.entitlement');
+  assert.equal(parseSnapshot(shop).offers[0].owned, true);
+  const storefront = calls.find(c => c.url.includes('/storefront/'));
+  assert.equal(storefront.url, `https://pd.na.a.pvp.net/store/v3/storefront/${id}`);
+  assert.equal(storefront.options.method, 'POST');
+  assert.equal(storefront.options.body, '{}');
+  assert.equal(storefront.options.headers['X-Riot-Entitlements-JWT'], 'test.entitlement');
   assert.equal(JSON.parse(calls.find(call => call.url.includes('riot-geo')).options.body).id_token, 'test.id');
   await assert.rejects(accountSession(tokens, async () => Response.json({}, { status: 403 })), { message: 'VALORANTのサーバーがメンテナンス中です。ショップの情報を取得できませんでした。' });
 

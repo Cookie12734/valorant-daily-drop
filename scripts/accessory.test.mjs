@@ -34,11 +34,13 @@ test('accessory retrieval uses the authenticated storefront and protected local 
   const snapshot = await sessionShop({ shard: 'ap', subject: id(99), accessToken: 'private', entitlement: 'private' }, async (url, options) => {
     calls++;
     if (url.endsWith('/version')) return Response.json({ data: { riotClientVersion: 'release-13.06-shipping-18-5590001' } });
+    if (url.includes('/store/v1/entitlements/')) return Response.json({ Entitlements: [{ ItemID: id(2) }] });
     assert.equal(options.method, 'POST');
     assert.equal(options.headers.Authorization, 'Bearer private');
     return Response.json(store());
   }, 'accessory');
-  assert.equal(snapshot.kind, 'accessory'); assert.equal(snapshot.source, 'riot-login'); assert.equal(calls, 2);
+  assert.equal(snapshot.kind, 'accessory'); assert.equal(snapshot.source, 'riot-login'); assert.equal(calls, 6);
+  assert.deepEqual(parseAccessory(snapshot).offers.map(o => !!o.owned), [false, true, false, false]);
   let state = 'signed_out';
   const server = await createLocalServer({ auth: { status: () => ({ state }), shop: async mode => { assert.equal(mode, 'accessory'); return snapshot; } } });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

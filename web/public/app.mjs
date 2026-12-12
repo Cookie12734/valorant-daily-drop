@@ -1,6 +1,6 @@
 import { parseAccessory, accessoryTypes } from './accessory.mjs';
 import { setupUpdates } from './update.mjs';
-import { parseSnapshot, parseNightMarket, parseWallet, remainingTime } from './shop.mjs';
+import { retainPurchasedCards, parseSnapshot, parseNightMarket, parseWallet, remainingTime } from './shop.mjs';
 
 // Browser-only local helper launch. Fragments are not sent over HTTP.
 let localApiToken = '';
@@ -44,6 +44,7 @@ let topupCapable = false;
 let insufficientVP = false;
 let topupFromPurchase = false;
 let purchaseBusy = false;
+const liveCards = new Map();
 let selectedOffer = null;
 let purchaseOffer = null;
 let purchaseQuote = null;
@@ -165,6 +166,14 @@ async function purchaseRequest(path, body = {}) {
 function applyPurchaseResult(result) {
   if (!['idle', 'complete', 'pending', 'unknown', 'failed'].includes(result?.state)) throw new Error('購入結果を読み取れませんでした。');
   purchaseState = result.state;
+  const lastShop = liveCards.get(result.mode);
+  if (result.state === 'complete' && lastShop && authState === 'signed_in') {
+    const purchased = lastShop.offers.find(offer => offer.id === result.item);
+    if (purchased && !purchased.owned) {
+      purchased.owned = true;
+      if (result.mode === market && snapshotMode === 'local') renderCards(lastShop.offers);
+    }
+  }
   purchaseMessage = typeof result.message === 'string' && result.message ? result.message : {
     idle: '', complete: '購入が完了しました。', pending: '購入の結果を確認中です。再送信せず、結果を確認してください。',
     unknown: '購入の結果がまだ確認できません。再送信せず、結果を確認してください。', failed: '購入は完了しませんでした。',
@@ -188,7 +197,7 @@ async function checkPurchaseStatus() {
   }
 }
 async function requestPurchaseQuote(offer) {
-  if (purchaseBusy || loading || !canPurchase() || !offer || !Number.isSafeInteger(offer.price)) return;
+  if (purchaseBusy || loading || !canPurchase() || !offer || offer.owned || !Number.isSafeInteger(offer.price)) return;
   if (unresolvedPurchase()) { showPurchaseDialog(); return; }
   insufficientVP = false;
   purchaseOffer = { ...offer };
@@ -204,6 +213,7 @@ async function requestPurchaseQuote(offer) {
       showPurchaseDialog();
       return;
     }
+    if (offer.owned) { purchaseOffer = null; return; }
     purchaseState = 'idle';
     purchaseMessage = '最新の価格と残高を確認しています…';
     updatePurchaseControls();
@@ -257,10 +267,11 @@ function renderCards(offers) {
   $('shop-grid').replaceChildren(...offers.map((offer, index) => {
     const card = node('button', 'skin-card');
     card.type = 'button';
-    card.disabled = purchaseBusy;
+    card.disabled = purchaseBusy || offer.owned === true;
+    if (offer.owned) card.dataset.owned = 'true';
     card.dataset.skinId = offer.id;
     card.dataset.weapon = offer.weapon;
-    card.setAttribute('aria-label', `${offer.name}、${offer.price === null ? '価格未取得' : `${priceLabel(offer.price)} ${currency()}`}、詳細を見る`);
+    card.setAttribute('aria-label', `${offer.name}、${offer.price === null ? '価格未取得' : `${priceLabel(offer.price)} ${currency()}`}、${offer.owned ? '購入済み' : '詳細を見る'}`);
     const top = node('div', 'card-top');
     top.append(node('span', '', offer.weapon), node('span', 'card-number', String(index + 1).padStart(2, '0')));
     const art = node('div', 'weapon-art');
@@ -284,7 +295,7 @@ function renderCards(offers) {
       discount.append(node('del', '', priceLabel(offer.originalPrice) + ' VP'), node('span', '', offer.discountPercent + '% OFF'));
       content.append(discount);
     }
-    content.append(price);
+    content.append(offer.owned ? node('span', 'card-price', '購入済み') : price);
     card.append(top, art, content);
     card.addEventListener('click', () => {
       if (purchaseBusy) return;
@@ -310,7 +321,7 @@ function showError(message) {
 }
 function updateControls() {
   const pending = login && authState === 'pending';
-  if (authState !== 'signed_in') signedInAccount = undefined;
+  if (authState !== 'signed_in') { signedInAccount = undefined; liveCards.clear(); }
   $('player-name').textContent = signedInAccount?.playerName || '';
   $('player-account').hidden = !signedInAccount?.playerName;
   $('wallet-topup-button').hidden = !topupCapable || authState !== 'signed_in';
@@ -329,7 +340,7 @@ function updateControls() {
   $('file-input').disabled = purchaseBusy || loading || pending || Boolean(logoutState);
   $('preview-button').disabled = purchaseBusy || loading;
   for (const id of ['help-button', 'setup-button']) $(id).disabled = purchaseBusy;
-  for (const card of $('shop-grid').querySelectorAll('button')) card.disabled = purchaseBusy;
+  for (const card of $('shop-grid').querySelectorAll('button')) card.disabled = purchaseBusy || card.dataset.owned === 'true';
   $('shop-grid').setAttribute('aria-busy', String(purchaseBusy || loading));
   $('load-label').textContent = logoutState ? '終了中…' : loading ? 'ショップを取得中…' : pending ? 'ログイン待ち…' :
     login && authState === 'signed_in' ? 'ショップを更新' : local && !login ? 'ショップを取得' : 'Riotでログイン';
@@ -367,7 +378,11 @@ async function displaySnapshot(value, mode, currentOperation) {
   snapshotMode = mode;
   purchaseQuote = null;
   expired = false;
-  renderCards(offers);
+  if (mode === 'local' && login && authState === 'signed_in' && market !== 'night-market') {
+    const cards = retainPurchasedCards(liveCards.get(market), offers, next.fetchedAt);
+    liveCards.set(market, { offers: cards, expiresAt: next.expiresAt });
+    renderCards(cards);
+  } else renderCards(offers);
   $('connection-label').textContent = mode === 'local' ? `${next.region.toUpperCase()} · 接続済み` : `${next.region.toUpperCase()} · ファイル`;
   $('notice-tag').textContent = mode === 'local' ? 'YOUR SHOP' : 'SNAPSHOT';
   $('notice-text').textContent = mode === 'local' ? 'Riotから取得した、あなた専用のショップです。' : 'ファイル取得時点のショップです。最新情報はファイルを再取得してください。';
